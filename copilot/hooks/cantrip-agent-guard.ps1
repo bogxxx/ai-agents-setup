@@ -37,8 +37,8 @@ $mutating = @(
     '\([ \t]*\)',
     '(?im)(^|[ ;&|(])PATH=',
     # Shell interpreters, dot-sourcing and eval at command position run a file or string the guard cannot see.
-    '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+)*([^ \t;&|()<>]*[/\\])?(sh|bash|zsh|dash|ksh|source|eval|exec|pwsh|powershell|iex|invoke-expression|invoke-command)([ \t]|$)',
-    '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+)*\.[ \t]',
+    '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+|[a-z_][a-z0-9_]*=[^ \t;&|()]*[ \t]+)*["'']?([^ \t;&|()<>"'']*[/\\])?(sh|bash|zsh|dash|ksh|source|eval|exec|pwsh|powershell|iex|invoke-expression|invoke-command)["'']?([ \t;&|()<>"'']|$)',
+    '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+|[a-z_][a-z0-9_]*=[^ \t;&|()]*[ \t]+)*\.[ \t]',
     # A variable or $( at command position runs a name the guard cannot read; $( and backticks run text inside arguments.
     '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+|[a-z_][a-z0-9_]*=[^ \t;&|()]*[ \t]+)*"?\$[a-z0-9_@*{(]',
     '\$\(',
@@ -83,16 +83,17 @@ function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]
     # Exact spellings, checked after the forms: bash $BB_THREAD_STORAGE or ${BB_THREAD_STORAGE} (upper case, no env:) is checked
     # on the original text, PowerShell $env:bb_thread_storage or ${env:bb_thread_storage} on the lower-cased text.
     $sv = '(\$BB_THREAD_STORAGE|\$\{BB_THREAD_STORAGE\})'
-    $pv = '(\$env:bb_thread_storage|\$\{env:bb_thread_storage\})'
-    $nm = '[a-z0-9_][a-z0-9._-]*\.(md|txt)'
+    $pv = '(?i:\$env:bb_thread_storage|\$\{env:bb_thread_storage\})'
+    $ext = '\.([Mm][Dd]|[Tt][Xx][Tt])'
+    $nm = '[A-Za-z0-9_][A-Za-z0-9._-]*' + $ext
     $tsh = @(
-        ('"' + $sv + '/[a-z0-9_$][a-z0-9._$-]*\.(md|txt)"'),
+        ('"' + $sv + '/[A-Za-z0-9_$][A-Za-z0-9._$-]*' + $ext + '"'),
         ('"' + $sv + '/' + $nm + '"'),
         ('>[ \t]*"' + $sv + '/' + $nm + '"'),
         ('"' + $sv + '/' + $nm + '"')
     )
     $tps = @(
-        ('"' + $pv + '[\\/][a-z0-9_$][a-z0-9._$-]*\.(md|txt)"'),
+        ('"' + $pv + '[\\/][A-Za-z0-9_$][A-Za-z0-9._$-]*' + $ext + '"'),
         ('"' + $pv + '[\\/]' + $nm + '"'),
         ('>[ \t]*"' + $pv + '[\\/]' + $nm + '"'),
         ('"' + $pv + '[\\/]' + $nm + '"')
@@ -131,8 +132,8 @@ function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]
                 }
                 if ($best -lt 0) { break }
                 if ($l.Substring(0, $bstart) -match $noq) { break }
-                if ($shForms) { $chk = $line.Substring($bstart, $blen); $tg = $tsh[$best] }
-                else { $chk = $l.Substring($bstart, $blen); $tg = $tps[$best] }
+                $chk = $line.Substring($bstart, $blen)
+                if ($shForms) { $tg = $tsh[$best] } else { $tg = $tps[$best] }
                 $t = [regex]::Match($chk, $tg)
                 if (-not $t.Success) { break }
                 $s0 = $bstart + $t.Index

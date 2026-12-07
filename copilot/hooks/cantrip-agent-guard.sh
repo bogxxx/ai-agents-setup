@@ -72,6 +72,15 @@ if has_name 'powershell' && ! has_name 'bash|Bash|write_bash|write_powershell'; 
 scan_awk='
 function flush(  i) { for (i = 1; i <= n; i++) print buf[i]; n = 0 }
 function count(s, re,  t) { t = s; return gsub(re, "", t) }
+# Case-insensitive spelling of a literal: each letter becomes a [xX] class.
+function ci(s,   out, i, c) {
+  out = ""
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    out = out (c ~ /[a-z]/ ? "[" toupper(c) c "]" : c)
+  }
+  return out
+}
 # A thread-storage path is allowed only in four simple commands at command position (line start, or after a semicolon or the
 # do keyword), with no quote, paren, backtick or backslash before them on the line: a role-picker spawn --assignment-file, a
 # bb thread tell/message --message-file, a bb thread output redirect, or a plain read (cat/wc/head/tail/sed -n/Get-Content).
@@ -87,8 +96,8 @@ function strip(   l, pre, best, bstart, blen, f, s0, e0, k, chk, tg) {
     pre = substr(l, 1, bstart - 1)
     if (pre ~ noq) return
     # The path must be spelled exactly as its shell expands it: bash uses the upper-case name (case kept), PowerShell uses $env:.
-    if (sh) { chk = substr($0, bstart, blen); tg = tsh[best] }
-    else { chk = substr(l, bstart, blen); tg = tps[best] }
+    chk = substr($0, bstart, blen)
+    if (sh) { tg = tsh[best] } else { tg = tps[best] }
     if (!match(chk, tg)) return
     s0 = bstart + RSTART - 1
     e0 = s0 + RLENGTH
@@ -120,13 +129,14 @@ BEGIN {
   # Exact spellings, checked after the forms above: bash expands $BB_THREAD_STORAGE or ${BB_THREAD_STORAGE} (upper case, no env:),
   # PowerShell expands $env:bb_thread_storage or ${env:bb_thread_storage}; the path then continues with / (bash) or \ or / (PowerShell).
   sv = "(\\$BB_THREAD_STORAGE|\\$\\{BB_THREAD_STORAGE\\})"
-  pv = "(\\$env:bb_thread_storage|\\$\\{env:bb_thread_storage\\})"
-  nm = "[a-z0-9_][a-z0-9._-]*\\.(md|txt)"
-  tsh[1] = "\"" sv "/[a-z0-9_$][a-z0-9._$-]*\\.(md|txt)\""
+  pv = "(\\$" ci("env:bb_thread_storage") "|\\$\\{" ci("env:bb_thread_storage") "\\})"
+  ext = "\\.([Mm][Dd]|[Tt][Xx][Tt])"
+  nm = "[A-Za-z0-9_][A-Za-z0-9._-]*" ext
+  tsh[1] = "\"" sv "/[A-Za-z0-9_$][A-Za-z0-9._$-]*" ext "\""
   tsh[2] = "\"" sv "/" nm "\""
   tsh[3] = ">[ \t]*\"" sv "/" nm "\""
   tsh[4] = tsh[2]
-  tps[1] = "\"" pv "[\\\\/][a-z0-9_$][a-z0-9._$-]*\\.(md|txt)\""
+  tps[1] = "\"" pv "[\\\\/][A-Za-z0-9_$][A-Za-z0-9._$-]*" ext "\""
   tps[2] = "\"" pv "[\\\\/]" nm "\""
   tps[3] = ">[ \t]*\"" pv "[\\\\/]" nm "\""
   tps[4] = tps[2]
@@ -190,8 +200,8 @@ printf '%s\n' "$scan" | grep -iE 'bb_thread_storage|thread-storage' >/dev/null &
 # Aliases, functions, PATH changes and exported functions could rebind bb, cat or sh to something else.
 # Shell interpreters, dot-sourcing and eval at command position (after a line start, ;, &, |, ( or do/then/else/!) run a file
 # or string the guard cannot see, including the file a thread-storage read was chained to. A path prefix does not hide them.
-matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+)*([^[:space:];&|()<>]*/)?(sh|bash|zsh|dash|ksh|source|eval|exec|pwsh|powershell|iex|invoke-expression|invoke-command)([[:space:]]|$)' && mutating=1
-matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+)*\.[[:space:]]' && mutating=1
+matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+|[a-z_][a-z0-9_]*=[^[:space:];&|()]*[[:space:]]+)*["'"'"']?([^[:space:];&|()<>"'"'"']*[/\\])?(sh|bash|zsh|dash|ksh|source|eval|exec|pwsh|powershell|iex|invoke-expression|invoke-command)["'"'"']?([[:space:];&|()<>"'"'"']|$)' && mutating=1
+matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+|[a-z_][a-z0-9_]*=[^[:space:];&|()]*[[:space:]]+)*\.[[:space:]]' && mutating=1
 # A variable or $( at command position, after optional do/then/else/! or VAR=value prefixes, runs a name the guard cannot read.
 matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+|[a-z_][a-z0-9_]*=[^[:space:];&|()]*[[:space:]]+)*"?\$[a-z0-9_@*{(]' && mutating=1
 # Command substitution runs its text anywhere in an argument, so $( and backticks are denied outright.

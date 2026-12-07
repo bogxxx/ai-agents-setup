@@ -1506,5 +1506,130 @@
         "a": {
             "command": "ls $(rm -rf src)"
         }
+    },
+    {
+        "id": "RV5a",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb thread output thr_1 > \"$BB_THREAD_STORAGE/Plan.md\"; cat \"$BB_THREAD_STORAGE/Plan.md\""
+        }
+    },
+    {
+        "id": "RV5b",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb plugin run role-picker spawn plan --assignment-file \"$BB_THREAD_STORAGE/Plan.md\""
+        }
+    },
+    {
+        "id": "RV5c",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "for N in a b; do bb plugin run role-picker spawn plan --assignment-file \"$BB_THREAD_STORAGE/$N.md\"; done"
+        }
+    },
+    {
+        "id": "RV5d",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb thread tell thr_1 --message-file \"$BB_THREAD_STORAGE/Plan.md\""
+        }
+    },
+    {
+        "id": "RV5e",
+        "t": "powershell",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "Get-Content -LiteralPath \"$env:BB_THREAD_STORAGE\\Plan.md\""
+        }
+    },
+    {
+        "id": "RV6a",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "cat \"$BB_THREAD_STORAGE/a.md\"; sh<a.md"
+        }
+    },
+    {
+        "id": "RV6b",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "cat \"$BB_THREAD_STORAGE/a.md\"; X=1 sh a.md"
+        }
+    },
+    {
+        "id": "RV6c",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "echo hi | sh;"
+        }
+    },
+    {
+        "id": "RV6d",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "(sh<a.md)"
+        }
+    },
+    {
+        "id": "RV6e",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "cat \"$BB_THREAD_STORAGE/a.md\"; X=1 . a.sh"
+        }
+    },
+    {
+        "id": "RV6f",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "C:\\bin\\powershell -Command x"
+        }
+    },
+    {
+        "id": "RV6g",
+        "t": "powershell",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "C:\\bin\\powershell -Command x"
+        }
+    },
+    {
+        "id": "RV6h",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "\"sh\" -c 'rm -rf x'"
+        }
     }
 ]
