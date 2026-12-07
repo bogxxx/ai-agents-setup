@@ -36,6 +36,13 @@ $mutating = @(
     '(?im)(^|[^a-z])export[ \t]+-f\b',
     '\([ \t]*\)',
     '(?im)(^|[ ;&|(])PATH=',
+    # Shell interpreters, dot-sourcing and eval at command position run a file or string the guard cannot see.
+    '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+)*([^ \t;&|()<>]*[/\\])?(sh|bash|zsh|dash|ksh|source|eval|exec|pwsh|powershell|iex|invoke-expression|invoke-command)([ \t]|$)',
+    '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+)*\.[ \t]',
+    # A variable or $( at command position runs a name the guard cannot read; $( and backticks run text inside arguments.
+    '(?im)(^|[;&|(])[ \t]*((do|then|else|!)[ \t]+|[a-z_][a-z0-9_]*=[^ \t;&|()]*[ \t]+)*"?\$[a-z0-9_@*{(]',
+    '\$\(',
+    '`',
     '(?i)\$env:PATH\s*=',
     '(?i)\b(Set-Alias|New-Alias|Set-Item)\b',
     '(?im)(^|[^a-z0-9_-])(sh|bash|zsh|dash|ksh|source|eval|exec|python3?|node|perl|ruby|pwsh|powershell|iex|invoke-expression|invoke-command)[ \t]+"?\$[0-9@*{]',
@@ -62,19 +69,34 @@ function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]
     $st = 0; $tag = ''; $bad = $false
     $q = "'"
     # Storage-path forms, as in the awk program: each is a simple command at command position (see strip below).
-    $bet = '[^;&|$`()\\"' + $q + ']*'
     $safe = '[^;&|<>$`()#"' + $q + '\\]*'
     $end = '[ \t]*(;|$)'
     $pos = '(^|;)[ \t]*(do[ \t]+)?'
     $argRx = '"\$\{?(env:)?bb_thread_storage\}?[\\/][a-z0-9_$][a-z0-9._$-]*\.(md|txt)"'
     $stor = '"\$\{?(env:)?bb_thread_storage\}?[\\/][a-z0-9_][a-z0-9._-]*\.(md|txt)"'
     $fre = @(
-        ($pos + 'bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn' + $bet + '--assignment-file[ \t]+' + $argRx),
+        ($pos + 'bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn' + $safe + '--assignment-file[ \t]+' + $argRx + '([ \t]' + $safe + ')?' + $end),
         ($pos + 'bb[ \t]+thread[ \t]+(tell|message)[ \t]' + $safe + '--message-file[ \t]+' + $stor + '([ \t]' + $safe + ')?' + $end),
         ($pos + 'bb[ \t]+thread[ \t]+output([ \t]' + $safe + ')?[ \t]*>[ \t]*' + $stor + '([ \t]+2>&1)?' + $end),
         ($pos + '(cat|wc([ \t]+-[lwcm]+)?|head([ \t]+-n[ \t]*[0-9]+)?|tail([ \t]+-n[ \t]*\+?[0-9]+)?|sed[ \t]+-n[ \t]+' + $q + '[0-9]+(,([0-9]+|\$))?p' + $q + '|get-content([ \t]+-(literalpath|path))?)[ \t]+' + $stor + '([ \t]+-(totalcount|tail|first|last)[ \t]+[0-9]+)?' + $end)
     )
-    $tre = @($argRx, $stor, ('>[ \t]*' + $stor), $stor)
+    # Exact spellings, checked after the forms: bash $BB_THREAD_STORAGE or ${BB_THREAD_STORAGE} (upper case, no env:) is checked
+    # on the original text, PowerShell $env:bb_thread_storage or ${env:bb_thread_storage} on the lower-cased text.
+    $sv = '(\$BB_THREAD_STORAGE|\$\{BB_THREAD_STORAGE\})'
+    $pv = '(\$env:bb_thread_storage|\$\{env:bb_thread_storage\})'
+    $nm = '[a-z0-9_][a-z0-9._-]*\.(md|txt)'
+    $tsh = @(
+        ('"' + $sv + '/[a-z0-9_$][a-z0-9._$-]*\.(md|txt)"'),
+        ('"' + $sv + '/' + $nm + '"'),
+        ('>[ \t]*"' + $sv + '/' + $nm + '"'),
+        ('"' + $sv + '/' + $nm + '"')
+    )
+    $tps = @(
+        ('"' + $pv + '[\\/][a-z0-9_$][a-z0-9._$-]*\.(md|txt)"'),
+        ('"' + $pv + '[\\/]' + $nm + '"'),
+        ('>[ \t]*"' + $pv + '[\\/]' + $nm + '"'),
+        ('"' + $pv + '[\\/]' + $nm + '"')
+    )
     $noq = '["' + $q + '`(\\]'
     foreach ($line in (($text -replace "`r", '') -split "`n")) {
         if ($st -eq 1) {
@@ -99,7 +121,7 @@ function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]
             if ($storeOk -and $head -cmatch $e3sh -and $head -notmatch '\.\.') { $buf.Clear(); $buf.Add($line); $st = 1; continue }
         }
         $count = { param($pattern) ([regex]::Matches($line, $pattern)).Count }
-        if (-not $bad -and $storeOk) {
+        if (-not $bad -and $storeOk -and ($shForms -or $psForms)) {
             for ($k = 0; $k -lt 32; $k++) {
                 $l = $line.ToLowerInvariant()
                 $best = -1; $bstart = 0; $blen = 0
@@ -109,7 +131,9 @@ function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]
                 }
                 if ($best -lt 0) { break }
                 if ($l.Substring(0, $bstart) -match $noq) { break }
-                $t = [regex]::Match($l.Substring($bstart, $blen), $tre[$best])
+                if ($shForms) { $chk = $line.Substring($bstart, $blen); $tg = $tsh[$best] }
+                else { $chk = $l.Substring($bstart, $blen); $tg = $tps[$best] }
+                $t = [regex]::Match($chk, $tg)
                 if (-not $t.Success) { break }
                 $s0 = $bstart + $t.Index
                 $e0 = $s0 + $t.Length
@@ -199,7 +223,7 @@ foreach ($call in $calls) {
             }
         }
         if ($scan -match '(?i)BB_THREAD_STORAGE|thread-storage') {
-            Deny "The orchestrator does not run commands that change the repository or environment (matched: 'BB_THREAD_STORAGE'). Thread storage may only be used as a spawn --assignment-file, a bb thread tell --message-file, the target of bb thread output > , or a file read by cat/head/tail/wc/sed -n/Get-Content, never redefined or executed. $assignmentHint"
+            Deny "The orchestrator does not run commands that change the repository or environment (matched: 'BB_THREAD_STORAGE'). Thread storage may only be used as a spawn --assignment-file, a bb thread tell --message-file, the target of a bb thread output redirect, or a file read by cat/head/tail/wc/sed -n/Get-Content, never redefined or executed. $assignmentHint"
         }
     }
 }

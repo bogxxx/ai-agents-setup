@@ -76,8 +76,8 @@ function count(s, re,  t) { t = s; return gsub(re, "", t) }
 # do keyword), with no quote, paren, backtick or backslash before them on the line: a role-picker spawn --assignment-file, a
 # bb thread tell/message --message-file, a bb thread output redirect, or a plain read (cat/wc/head/tail/sed -n/Get-Content).
 # The path is replaced by a neutral token (the redirect is dropped), so the rest of the line is still scanned.
-function strip(   l, pre, seg, best, bstart, blen, f, s0, e0, k) {
-  if (bad || !store) return
+function strip(   l, pre, best, bstart, blen, f, s0, e0, k, chk, tg) {
+  if (bad || !store || !(sh || ps)) return
   for (k = 0; k < 32; k++) {
     l = tolower($0)
     best = 0
@@ -86,8 +86,10 @@ function strip(   l, pre, seg, best, bstart, blen, f, s0, e0, k) {
     if (!best) return
     pre = substr(l, 1, bstart - 1)
     if (pre ~ noq) return
-    seg = substr(l, bstart, blen)
-    if (!match(seg, tre[best])) return
+    # The path must be spelled exactly as its shell expands it: bash uses the upper-case name (case kept), PowerShell uses $env:.
+    if (sh) { chk = substr($0, bstart, blen); tg = tsh[best] }
+    else { chk = substr(l, bstart, blen); tg = tps[best] }
+    if (!match(chk, tg)) return
     s0 = bstart + RSTART - 1
     e0 = s0 + RLENGTH
     $0 = substr($0, 1, s0 - 1) (best == 3 ? " " : "storage_file") substr($0, e0)
@@ -106,20 +108,28 @@ BEGIN {
   e1sh = "^[ \t]*" rp
   e3sh = "^[ \t]*cat[ \t]+>[ \t]*\"\\$BB_THREAD_STORAGE/[A-Za-z0-9_][A-Za-z0-9._-]*\\.(md|txt)\"[ \t]*$"
   e1ps = "^\\|[ \t]*" rp
-  bet = "[^;&|$`()\\\\\"" q "]*"
   arg_re = "\"\\$\\{?(env:)?bb_thread_storage\\}?[\\\\/][a-z0-9_$][a-z0-9._$-]*\\.(md|txt)\""
   stor = "\"\\$\\{?(env:)?bb_thread_storage\\}?[\\\\/][a-z0-9_][a-z0-9._-]*\\.(md|txt)\""
   pos = "(^|;)[ \t]*(do[ \t]+)?"
   safe = "[^;&|<>$`()#\"" q "\\\\]*"
   end = "[ \t]*(;|$)"
-  fre[1] = pos "bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn" bet "--assignment-file[ \t]+" arg_re
-  tre[1] = arg_re
+  fre[1] = pos "bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn" safe "--assignment-file[ \t]+" arg_re "([ \t]" safe ")?" end
   fre[2] = pos "bb[ \t]+thread[ \t]+(tell|message)[ \t]" safe "--message-file[ \t]+" stor "([ \t]" safe ")?" end
-  tre[2] = stor
   fre[3] = pos "bb[ \t]+thread[ \t]+output([ \t]" safe ")?[ \t]*>[ \t]*" stor "([ \t]+2>&1)?" end
-  tre[3] = ">[ \t]*" stor
   fre[4] = pos "(cat|wc([ \t]+-[lwcm]+)?|head([ \t]+-n[ \t]*[0-9]+)?|tail([ \t]+-n[ \t]*\\+?[0-9]+)?|sed[ \t]+-n[ \t]+" q "[0-9]+(,([0-9]+|\\$))?p" q "|get-content([ \t]+-(literalpath|path))?)[ \t]+" stor "([ \t]+-(totalcount|tail|first|last)[ \t]+[0-9]+)?" end
-  tre[4] = stor
+  # Exact spellings, checked after the forms above: bash expands $BB_THREAD_STORAGE or ${BB_THREAD_STORAGE} (upper case, no env:),
+  # PowerShell expands $env:bb_thread_storage or ${env:bb_thread_storage}; the path then continues with / (bash) or \ or / (PowerShell).
+  sv = "(\\$BB_THREAD_STORAGE|\\$\\{BB_THREAD_STORAGE\\})"
+  pv = "(\\$env:bb_thread_storage|\\$\\{env:bb_thread_storage\\})"
+  nm = "[a-z0-9_][a-z0-9._-]*\\.(md|txt)"
+  tsh[1] = "\"" sv "/[a-z0-9_$][a-z0-9._$-]*\\.(md|txt)\""
+  tsh[2] = "\"" sv "/" nm "\""
+  tsh[3] = ">[ \t]*\"" sv "/" nm "\""
+  tsh[4] = tsh[2]
+  tps[1] = "\"" pv "[\\\\/][a-z0-9_$][a-z0-9._$-]*\\.(md|txt)\""
+  tps[2] = "\"" pv "[\\\\/]" nm "\""
+  tps[3] = ">[ \t]*\"" pv "[\\\\/]" nm "\""
+  tps[4] = tps[2]
   noq = "[\"" q "`(\\\\]"
   e3ps = "^\\|[ \t]*set-content[ \t]+-literalpath[ \t]+\"\\$env:bb_thread_storage\\\\[a-z0-9_][a-z0-9._-]*\\.(md|txt)\"([ \t]+-encoding[ \t]+utf8)?[ \t]*$"
 }
@@ -178,6 +188,15 @@ printf '%s\n' "$stripped" | grep -E '>' >/dev/null && mutating=1
 # Thread storage is writable through the heredoc form above, so it may only be read: never redefined or executed.
 printf '%s\n' "$scan" | grep -iE 'bb_thread_storage|thread-storage' >/dev/null && mutating=1
 # Aliases, functions, PATH changes and exported functions could rebind bb, cat or sh to something else.
+# Shell interpreters, dot-sourcing and eval at command position (after a line start, ;, &, |, ( or do/then/else/!) run a file
+# or string the guard cannot see, including the file a thread-storage read was chained to. A path prefix does not hide them.
+matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+)*([^[:space:];&|()<>]*/)?(sh|bash|zsh|dash|ksh|source|eval|exec|pwsh|powershell|iex|invoke-expression|invoke-command)([[:space:]]|$)' && mutating=1
+matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+)*\.[[:space:]]' && mutating=1
+# A variable or $( at command position, after optional do/then/else/! or VAR=value prefixes, runs a name the guard cannot read.
+matches '(^|[;&|(])[[:space:]]*((do|then|else|!)[[:space:]]+|[a-z_][a-z0-9_]*=[^[:space:];&|()]*[[:space:]]+)*"?\$[a-z0-9_@*{(]' && mutating=1
+# Command substitution runs its text anywhere in an argument, so $( and backticks are denied outright.
+matches '\$\(' && mutating=1
+matches '`' && mutating=1
 matches '(^|[^a-z])(alias|function|hash)[[:space:]]' && mutating=1
 matches '(^|[^a-z])export[[:space:]]+-f' && mutating=1
 matches '\([[:space:]]*\)' && mutating=1

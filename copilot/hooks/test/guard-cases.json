@@ -1285,5 +1285,226 @@
         "a": {
             "command": "rm -rf x"
         }
+    },
+    {
+        "id": "RV1a",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > \"$bb_thread_storage/a.md\""
+        }
+    },
+    {
+        "id": "RV1b",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > \"$env:BB_THREAD_STORAGE/a.md\""
+        }
+    },
+    {
+        "id": "RV1c",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > \"$BB_THREAD_STORAGE\\a.md\""
+        }
+    },
+    {
+        "id": "RV1d",
+        "t": "powershell",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > \"$BB_THREAD_STORAGE\\a.md\""
+        }
+    },
+    {
+        "id": "RV1e",
+        "t": "write_bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > \"$BB_THREAD_STORAGE/a.md\""
+        }
+    },
+    {
+        "id": "RV1f",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > \"${BB_THREAD_STORAGE/a.md\""
+        }
+    },
+    {
+        "id": "RV1g",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb thread output thr_1 > \"${BB_THREAD_STORAGE}/a.md\""
+        }
+    },
+    {
+        "id": "RV2a",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "cat \"$BB_THREAD_STORAGE/a.md\"; sh a.md"
+        }
+    },
+    {
+        "id": "RV2b",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "sed -n '1,5p' \"$BB_THREAD_STORAGE/a.md\"; sh a.md"
+        }
+    },
+    {
+        "id": "RV2c",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "sh -c 'rm -rf src'"
+        }
+    },
+    {
+        "id": "RV2d",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bash a.sh"
+        }
+    },
+    {
+        "id": "RV2e",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "source a.sh"
+        }
+    },
+    {
+        "id": "RV2f",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": ". a.sh"
+        }
+    },
+    {
+        "id": "RV2g",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "eval 'rm -rf src'"
+        }
+    },
+    {
+        "id": "RV2h",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "true && /bin/sh a.sh"
+        }
+    },
+    {
+        "id": "RV2i",
+        "t": "powershell",
+        "e": "deny",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "Get-Content \"$env:BB_THREAD_STORAGE\\a.md\"; iex a"
+        }
+    },
+    {
+        "id": "RV2j",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "cat \"$BB_THREAD_STORAGE/a.md\"; git status --short"
+        }
+    },
+    {
+        "id": "RV3a",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb plugin run role-picker spawn plan --assignment-file \"$BB_THREAD_STORAGE/a.md\" | sh"
+        }
+    },
+    {
+        "id": "RV3b",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb plugin run role-picker spawn plan --assignment-file \"$BB_THREAD_STORAGE/a.md\" && sh a.md"
+        }
+    },
+    {
+        "id": "RV4a",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "x=rm; $x -rf src"
+        }
+    },
+    {
+        "id": "RV4b",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "for x in rm; do $x -rf src; done"
+        }
+    },
+    {
+        "id": "RV4c",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "$(echo rm) -rf src"
+        }
+    },
+    {
+        "id": "RV4d",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "echo `rm -rf src`"
+        }
+    },
+    {
+        "id": "RV4e",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "ls $(rm -rf src)"
+        }
     }
 ]
