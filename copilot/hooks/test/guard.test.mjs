@@ -28,8 +28,15 @@ const escaped = (json) => json.replace(/</g, "\\u003c").replace(/>/g, "\\u003e")
 const payload = (c, sessionId) =>
   JSON.stringify({ sessionId: sessionId || (c.s === "root" ? "root-session" : "subagent-1234"), toolName: c.t, toolArgs: c.a });
 
+// A case's "bb" field picks the thread environment. Default: inside bb (BB_THREAD_STORAGE set, no BB_THREAD_ID, as in
+// a run that does not come from a thread id). "id": BB_THREAD_ID set. "outside": neither.
+const threadEnv = (c) =>
+  c.bb === "outside" ? { BB_THREAD_ID: undefined, BB_THREAD_STORAGE: undefined }
+  : c.bb === "id" ? { BB_THREAD_ID: "thr_test", BB_THREAD_STORAGE: undefined }
+  : {};
+
 function decide(runner, json, extraEnv = {}) {
-  const env = { ...process.env, COPILOT_HOME: home, CANTRIP_STATE_DIR: stateDir, BB_THREAD_STORAGE: storage, ...extraEnv };
+  const env = { ...process.env, COPILOT_HOME: home, CANTRIP_STATE_DIR: stateDir, BB_THREAD_STORAGE: storage, BB_THREAD_ID: undefined, ...extraEnv };
   for (const [k, v] of Object.entries(env)) if (v === undefined) delete env[k];
   const res = spawnSync(runner.cmd, runner.args, { input: json, encoding: "utf8", env });
   if (res.status !== 0) throw new Error(`${runner.name} exited ${res.status}: ${res.stderr}`);
@@ -49,12 +56,12 @@ for (const runner of runners) {
   cases.forEach((c, i) => {
     const label = c.id || `case ${i}`;
     for (const [variant, json] of [["plain", payload(c)], ["escaped", escaped(payload(c))]]) {
-      check(runner, `${label} (${variant})`, decide(runner, json), c.e);
+      check(runner, `${label} (${variant})`, decide(runner, json, threadEnv(c)), c.e);
     }
   });
   // Cases marked storage: "required" reference BB_THREAD_STORAGE on purpose: without it they must be denied.
   for (const c of cases.filter((x) => x.storage === "required")) {
-    check(runner, `${c.id} without BB_THREAD_STORAGE`, decide(runner, payload(c), { BB_THREAD_STORAGE: undefined }), "deny");
+    check(runner, `${c.id} without BB_THREAD_STORAGE`, decide(runner, payload(c), { ...threadEnv(c), BB_THREAD_STORAGE: undefined }), "deny");
   }
   // Read budget: with a budget of 2, the third root view is denied; subagent reads are never counted.
   fs.rmSync(stateDir, { recursive: true, force: true });

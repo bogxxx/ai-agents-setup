@@ -1,6 +1,7 @@
 # preToolUse guard for the cantrip orchestrator.
 # - Every agent in the session: `task` may only launch cantrip agents.
-# - The orchestrator itself (root session): no file edits and no mutating shell commands; delegate them to a worker.
+# - The orchestrator itself (root session): no mutating shell commands; delegate them to a worker. File edits are
+#   allowed only inside bb (BB_THREAD_ID or BB_THREAD_STORAGE set) and denied outside it.
 $ErrorActionPreference = 'Stop'
 $allowedAgents = @('explorer', 'planner', 'worker', 'reviewer')
 $editTools = @('edit', 'create', 'apply_patch', 'str_replace_editor', 'str_replace', 'write', 'multi_edit', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit')
@@ -42,16 +43,16 @@ $mutating = @(
     '(?im)(^|[;&|(])[ \t]*"?\$[0-9@*{]',
     '(?im)(^|[;|(])[ \t]*&[ \t]+"?\$'
 )
-$assignmentHint = 'To hand over an assignment, write it with cat > "$BB_THREAD_STORAGE/<name>.md" <<''EOF'', the text, then EOF on its own line, then run bb plugin run role-picker spawn <role> --assignment-file "$BB_THREAD_STORAGE/<name>.md".'
+$assignmentHint = 'To hand over an assignment, write it with cat > "$BB_THREAD_STORAGE/<name>.md" <<''EOF'', the text, then EOF on its own line, then run bb plugin run role-picker spawn <role> --assignment-file "$BB_THREAD_STORAGE/<name>.md". To message a thread: `bb thread tell <id> --message-file - <<''EOF''`, the text, then EOF on its own line, or `--message-file "$BB_THREAD_STORAGE/<name>.md"`.'
 
-# Data that never runs is not scanned: the body of a quoted heredoc piped into role-picker (spawn/ask),
-# and a quoted heredoc written to "$BB_THREAD_STORAGE/<name>.md|txt". Bash forms apply to the bash tool,
+# Data that never runs is not scanned: the body of a quoted heredoc piped into role-picker (spawn/ask) or
+# bb thread tell/message, and a quoted heredoc written to "$BB_THREAD_STORAGE/<name>.md|txt". Bash forms apply to the bash tool,
 # PowerShell here-strings to the powershell tool. Headers and every other line are scanned; anything
 # that does not parse exactly (or follows an unbalanced quote, paren, continuation or other heredoc) is scanned.
 # Keep in step with the awk program in cantrip-agent-guard.sh.
 function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]$storeOk) {
     $args_ = '([ \t][^;&|<>$`()#''"\\]*)?$'
-    $rp = 'bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+(spawn|ask)' + $args_
+    $rp = 'bb[ \t]+(plugin[ \t]+run[ \t]+role-picker[ \t]+(spawn|ask)|thread[ \t]+(tell|message))' + $args_
     $e1sh = '^[ \t]*' + $rp
     $e3sh = '^[ \t]*cat[ \t]+>[ \t]*"\$BB_THREAD_STORAGE/[A-Za-z0-9_][A-Za-z0-9._-]*\.(md|txt)"[ \t]*$'
     $e1ps = '^\|[ \t]*' + $rp
@@ -60,8 +61,20 @@ function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]
     $buf = New-Object System.Collections.Generic.List[string]
     $st = 0; $tag = ''; $bad = $false
     $q = "'"
-    $spawnRx = '(^|;)[ \t]*(do[ \t]+)?bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn[^;&|$`()"' + $q + '\\]*--assignment-file[ \t]+"\$\{?(env:)?bb_thread_storage\}?[\\/][a-z0-9_$][a-z0-9._$-]*\.(md|txt)"'
+    # Storage-path forms, as in the awk program: each is a simple command at command position (see strip below).
+    $bet = '[^;&|$`()\\"' + $q + ']*'
+    $safe = '[^;&|<>$`()#"' + $q + '\\]*'
+    $end = '[ \t]*(;|$)'
+    $pos = '(^|;)[ \t]*(do[ \t]+)?'
     $argRx = '"\$\{?(env:)?bb_thread_storage\}?[\\/][a-z0-9_$][a-z0-9._$-]*\.(md|txt)"'
+    $stor = '"\$\{?(env:)?bb_thread_storage\}?[\\/][a-z0-9_][a-z0-9._-]*\.(md|txt)"'
+    $fre = @(
+        ($pos + 'bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn' + $bet + '--assignment-file[ \t]+' + $argRx),
+        ($pos + 'bb[ \t]+thread[ \t]+(tell|message)[ \t]' + $safe + '--message-file[ \t]+' + $stor + '([ \t]' + $safe + ')?' + $end),
+        ($pos + 'bb[ \t]+thread[ \t]+output([ \t]' + $safe + ')?[ \t]*>[ \t]*' + $stor + '([ \t]+2>&1)?' + $end),
+        ($pos + '(cat|wc([ \t]+-[lwcm]+)?|head([ \t]+-n[ \t]*[0-9]+)?|tail([ \t]+-n[ \t]*\+?[0-9]+)?|sed[ \t]+-n[ \t]+' + $q + '[0-9]+(,([0-9]+|\$))?p' + $q + '|get-content([ \t]+-(literalpath|path))?)[ \t]+' + $stor + '([ \t]+-(totalcount|tail|first|last)[ \t]+[0-9]+)?' + $end)
+    )
+    $tre = @($argRx, $stor, ('>[ \t]*' + $stor), $stor)
     $noq = '["' + $q + '`(\\]'
     foreach ($line in (($text -replace "`r", '') -split "`n")) {
         if ($st -eq 1) {
@@ -87,11 +100,21 @@ function Get-GuardScanText([string]$text, [bool]$shForms, [bool]$psForms, [bool]
         }
         $count = { param($pattern) ([regex]::Matches($line, $pattern)).Count }
         if (-not $bad -and $storeOk) {
-            $l = $line.ToLowerInvariant()
-            $m = [regex]::Match($l, $spawnRx)
-            if ($m.Success -and $l.Substring(0, $m.Index) -notmatch $noq) {
-                $a = [regex]::Match($l, $argRx)
-                if ($a.Success) { $line = $line.Substring(0, $a.Index) + '"ASSIGNMENT"' + $line.Substring($a.Index + $a.Length) }
+            for ($k = 0; $k -lt 32; $k++) {
+                $l = $line.ToLowerInvariant()
+                $best = -1; $bstart = 0; $blen = 0
+                for ($f = 0; $f -lt 4; $f++) {
+                    $m = [regex]::Match($l, $fre[$f])
+                    if ($m.Success -and ($best -lt 0 -or $m.Index -lt $bstart)) { $best = $f; $bstart = $m.Index; $blen = $m.Length }
+                }
+                if ($best -lt 0) { break }
+                if ($l.Substring(0, $bstart) -match $noq) { break }
+                $t = [regex]::Match($l.Substring($bstart, $blen), $tre[$best])
+                if (-not $t.Success) { break }
+                $s0 = $bstart + $t.Index
+                $e0 = $s0 + $t.Length
+                $repl = if ($best -eq 2) { ' ' } else { 'storage_file' }
+                $line = $line.Substring(0, $s0) + $repl + $line.Substring($e0)
             }
         }
         if ($line -match '<<|\\|`' -or (& $count "'") % 2 -or (& $count '"') % 2 -or (& $count '`') % 2 -or (& $count '\(') -ne (& $count '\)')) { $bad = $true }
@@ -121,6 +144,8 @@ $sessionId = if ($payload.sessionId) { [string]$payload.sessionId } else { [stri
 $copilotHome = if ($env:COPILOT_HOME) { $env:COPILOT_HOME } else { Join-Path $env:USERPROFILE '.copilot' }
 # Only root sessions have a session-state directory; subagent calls carry their own agent id.
 $isRoot = $sessionId -and (Test-Path -LiteralPath (Join-Path (Join-Path $copilotHome 'session-state') $sessionId))
+# Inside a bb thread the orchestrator may edit a small change itself; outside bb it may not edit at all.
+$inBb = [bool]$env:BB_THREAD_ID -or [bool]$env:BB_THREAD_STORAGE
 
 foreach ($call in $calls) {
     $toolArgs = $call.args
@@ -150,8 +175,8 @@ foreach ($call in $calls) {
         continue
     }
 
-    if ($call.name -in $editTools) {
-        Deny "The orchestrator does not edit files. Delegate this change to a worker with a self-contained assignment (objective, files, governing ADRs, acceptance criteria)."
+    if ($call.name -in $editTools -and -not $inBb) {
+        Deny "Outside bb the orchestrator does not edit files. Delegate this change to a worker with a self-contained assignment (objective, files, governing ADRs, acceptance criteria)."
     }
 
     if ($call.name -in $shellTools) {
@@ -169,11 +194,12 @@ foreach ($call in $calls) {
         }
         foreach ($pattern in $mutating) {
             if ($scan -match $pattern) {
-                Deny "The orchestrator does not run commands that change the repository or environment (matched: '$($Matches[0].Trim())'). Delegate it to a worker. Your own shell use is limited to Archgate preflight and checks, read-only inspection (git status/diff/log/show), and verification in check mode. $assignmentHint"
+                $editHint = if ($inBb) { ' For a small change (one file or a few lines) use the edit tool, then have it reviewed.' } else { '' }
+                Deny "The orchestrator does not run shell commands that change the repository or environment: git and gh writes, deleting, moving or redirecting into files, package installs, --fix/--write (matched: '$($Matches[0].Trim())'). Delegate those to a worker.$editHint Your own shell use is limited to Archgate preflight and checks, read-only inspection (git status/diff/log/show), verification in check mode, and bb thread and role-picker commands. $assignmentHint"
             }
         }
         if ($scan -match '(?i)BB_THREAD_STORAGE|thread-storage') {
-            Deny "The orchestrator does not run commands that change the repository or environment (matched: 'BB_THREAD_STORAGE'). Thread storage may only be read, never redefined. $assignmentHint"
+            Deny "The orchestrator does not run commands that change the repository or environment (matched: 'BB_THREAD_STORAGE'). Thread storage may only be used as a spawn --assignment-file, a bb thread tell --message-file, the target of bb thread output > , or a file read by cat/head/tail/wc/sed -n/Get-Content, never redefined or executed. $assignmentHint"
         }
     }
 }

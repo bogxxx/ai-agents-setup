@@ -12,6 +12,13 @@ $env:CANTRIP_STATE_DIR = [IO.Path]::Combine($fakeHome, 'guard-state')
 $storage = [IO.Path]::Combine($fakeHome, 'storage')
 New-Item -ItemType Directory -Force $storage | Out-Null
 $env:BB_THREAD_STORAGE = $storage
+# A case's "bb" field picks the thread environment: default inside bb (storage set, no thread id), "id" (thread id only), "outside" (neither).
+Remove-Item Env:BB_THREAD_ID -ErrorAction SilentlyContinue
+function Set-ThreadEnv($mode) {
+    if ($mode -eq 'outside') { Remove-Item Env:BB_THREAD_ID -ErrorAction SilentlyContinue; Remove-Item Env:BB_THREAD_STORAGE -ErrorAction SilentlyContinue }
+    elseif ($mode -eq 'id') { $env:BB_THREAD_ID = 'thr_test'; Remove-Item Env:BB_THREAD_STORAGE -ErrorAction SilentlyContinue }
+    else { Remove-Item Env:BB_THREAD_ID -ErrorAction SilentlyContinue; $env:BB_THREAD_STORAGE = $storage }
+}
 New-Item -ItemType Directory -Force ([IO.Path]::Combine($fakeHome, 'session-state', 'root-budget')) | Out-Null
 $storage = [IO.Path]::Combine($fakeHome, 'storage')
 New-Item -ItemType Directory -Force $storage | Out-Null
@@ -38,7 +45,9 @@ foreach ($runner in $runners) {
     foreach ($case in $cases) {
         $sessionId = if ($case.s -eq 'root') { 'root-session' } else { 'subagent-1234' }
         $json = @{ sessionId = $sessionId; toolName = $case.t; toolArgs = $case.a } | ConvertTo-Json -Compress -Depth 5
+        Set-ThreadEnv $case.bb
         $out = & $runner.run $json
+        Set-ThreadEnv $null
         $got = if ("$out" -match '"permissionDecision":\s*"deny"') { 'deny' } else { 'allow' }
         if ($got -ne $case.e) {
             $failures++

@@ -1,7 +1,8 @@
 #!/bin/sh
 # preToolUse guard for the cantrip orchestrator.
 # - Every agent in the session: `task` may only launch cantrip agents.
-# - The orchestrator itself (root session): no file edits and no mutating shell commands; delegate them to a worker.
+# - The orchestrator itself (root session): no mutating shell commands; delegate them to a worker. File edits are
+#   allowed only inside bb (BB_THREAD_ID or BB_THREAD_STORAGE set) and denied outside it.
 payload=$(cat)
 compact=$(printf '%s' "$payload" | tr -d '\n\r' | sed 's/"[[:space:]]*:[[:space:]]*/":/g')
 
@@ -32,8 +33,11 @@ sid=$(printf '%s' "$compact" | grep -oE '"(sessionId|session_id)":"[^"]*"' | hea
 home_dir=${COPILOT_HOME:-$HOME/.copilot}
 [ -n "$sid" ] && [ -d "$home_dir/session-state/$sid" ] || exit 0
 
-if has_name 'edit|create|apply_patch|str_replace_editor|str_replace|write|multi_edit|Edit|Write|MultiEdit|NotebookEdit'; then
-  deny "The orchestrator does not edit files. Delegate this change to a worker with a self-contained assignment (objective, files, governing ADRs, acceptance criteria)."
+# Inside a bb thread the orchestrator may edit a small change itself; outside bb it may not edit at all.
+in_bb=0
+if [ -n "${BB_THREAD_ID:-}" ] || [ -n "${BB_THREAD_STORAGE:-}" ]; then in_bb=1; fi
+if [ "$in_bb" -eq 0 ] && has_name 'edit|create|apply_patch|str_replace_editor|str_replace|write|multi_edit|Edit|Write|MultiEdit|NotebookEdit'; then
+  deny "Outside bb the orchestrator does not edit files. Delegate this change to a worker with a self-contained assignment (objective, files, governing ADRs, acceptance criteria)."
 fi
 
 if has_name 'view|grep|glob|rg|Read|Grep|Glob'; then
@@ -58,8 +62,8 @@ text=$(printf '%s' "$compact" | grep -oE '"(command|input)":"([^"\\]|\\.)*"' | s
   | sed 's/\\\\/'"$bs"'/g; s/\\u003[eE]/>/g; s/\\u003[cC]/</g; s/\\u0026/\&/g; s/\\u0027/'"'"'/g; s/\\r//g; s/\\t/'"$tab"'/g; s/\\n/\
 /g; s/\\"/"/g; s/'"$bs"'/\\/g')
 
-# Data that never runs is not scanned: the body of a quoted heredoc piped into role-picker (spawn/ask),
-# and a quoted heredoc written to "$BB_THREAD_STORAGE/<name>.md|txt". Bash forms apply to the bash tool,
+# Data that never runs is not scanned: the body of a quoted heredoc piped into role-picker (spawn/ask) or
+# bb thread tell/message, and a quoted heredoc written to "$BB_THREAD_STORAGE/<name>.md|txt". Bash forms apply to the bash tool,
 # PowerShell here-strings to the powershell tool. Headers and every other line are scanned; anything
 # that does not parse exactly (or follows an unbalanced quote, paren, continuation or other heredoc) is scanned.
 sh_forms=0; ps_forms=0
@@ -68,16 +72,26 @@ if has_name 'powershell' && ! has_name 'bash|Bash|write_bash|write_powershell'; 
 scan_awk='
 function flush(  i) { for (i = 1; i <= n; i++) print buf[i]; n = 0 }
 function count(s, re,  t) { t = s; return gsub(re, "", t) }
-# Only a bb role-picker spawn at command position (line start, or after a semicolon or the do keyword), with no quote before it on
-# the line and no earlier ambiguity, may have its thread-storage assignment file replaced by a neutral token.
-function strip(   l, pre) {
+# A thread-storage path is allowed only in four simple commands at command position (line start, or after a semicolon or the
+# do keyword), with no quote, paren, backtick or backslash before them on the line: a role-picker spawn --assignment-file, a
+# bb thread tell/message --message-file, a bb thread output redirect, or a plain read (cat/wc/head/tail/sed -n/Get-Content).
+# The path is replaced by a neutral token (the redirect is dropped), so the rest of the line is still scanned.
+function strip(   l, pre, seg, best, bstart, blen, f, s0, e0, k) {
   if (bad || !store) return
-  l = tolower($0)
-  if (!match(l, spawn_re)) return
-  pre = substr(l, 1, RSTART - 1)
-  if (pre ~ noq) return
-  if (!match(l, arg_re)) return
-  $0 = substr($0, 1, RSTART - 1) "\"ASSIGNMENT\"" substr($0, RSTART + RLENGTH)
+  for (k = 0; k < 32; k++) {
+    l = tolower($0)
+    best = 0
+    for (f = 1; f <= 4; f++)
+      if (match(l, fre[f]) && (!best || RSTART < bstart)) { best = f; bstart = RSTART; blen = RLENGTH }
+    if (!best) return
+    pre = substr(l, 1, bstart - 1)
+    if (pre ~ noq) return
+    seg = substr(l, bstart, blen)
+    if (!match(seg, tre[best])) return
+    s0 = bstart + RSTART - 1
+    e0 = s0 + RLENGTH
+    $0 = substr($0, 1, s0 - 1) (best == 3 ? " " : "storage_file") substr($0, e0)
+  }
 }
 function taints(s) {
   if (s ~ /<</ || s ~ /\\/ || s ~ /`/) return 1
@@ -88,13 +102,24 @@ BEGIN {
   q = "\047"
   tagre = "<<[ \t]*" q "[A-Za-z_][A-Za-z0-9_]*" q "[ \t]*$"
   args = "([ \t][^;&|<>$`()#" q "\"\\\\]*)?$"
-  rp = "bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+(spawn|ask)" args
+  rp = "bb[ \t]+(plugin[ \t]+run[ \t]+role-picker[ \t]+(spawn|ask)|thread[ \t]+(tell|message))" args
   e1sh = "^[ \t]*" rp
   e3sh = "^[ \t]*cat[ \t]+>[ \t]*\"\\$BB_THREAD_STORAGE/[A-Za-z0-9_][A-Za-z0-9._-]*\\.(md|txt)\"[ \t]*$"
   e1ps = "^\\|[ \t]*" rp
   bet = "[^;&|$`()\\\\\"" q "]*"
-  spawn_re = "(^|;)[ \t]*(do[ \t]+)?bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn" bet "--assignment-file[ \t]+\"\\$\\{?(env:)?bb_thread_storage\\}?[\\\\/][a-z0-9_$][a-z0-9._$-]*\\.(md|txt)\""
   arg_re = "\"\\$\\{?(env:)?bb_thread_storage\\}?[\\\\/][a-z0-9_$][a-z0-9._$-]*\\.(md|txt)\""
+  stor = "\"\\$\\{?(env:)?bb_thread_storage\\}?[\\\\/][a-z0-9_][a-z0-9._-]*\\.(md|txt)\""
+  pos = "(^|;)[ \t]*(do[ \t]+)?"
+  safe = "[^;&|<>$`()#\"" q "\\\\]*"
+  end = "[ \t]*(;|$)"
+  fre[1] = pos "bb[ \t]+plugin[ \t]+run[ \t]+role-picker[ \t]+spawn" bet "--assignment-file[ \t]+" arg_re
+  tre[1] = arg_re
+  fre[2] = pos "bb[ \t]+thread[ \t]+(tell|message)[ \t]" safe "--message-file[ \t]+" stor "([ \t]" safe ")?" end
+  tre[2] = stor
+  fre[3] = pos "bb[ \t]+thread[ \t]+output([ \t]" safe ")?[ \t]*>[ \t]*" stor "([ \t]+2>&1)?" end
+  tre[3] = ">[ \t]*" stor
+  fre[4] = pos "(cat|wc([ \t]+-[lwcm]+)?|head([ \t]+-n[ \t]*[0-9]+)?|tail([ \t]+-n[ \t]*\\+?[0-9]+)?|sed[ \t]+-n[ \t]+" q "[0-9]+(,([0-9]+|\\$))?p" q "|get-content([ \t]+-(literalpath|path))?)[ \t]+" stor "([ \t]+-(totalcount|tail|first|last)[ \t]+[0-9]+)?" end
+  tre[4] = stor
   noq = "[\"" q "`(\\\\]"
   e3ps = "^\\|[ \t]*set-content[ \t]+-literalpath[ \t]+\"\\$env:bb_thread_storage\\\\[a-z0-9_][a-z0-9._-]*\\.(md|txt)\"([ \t]+-encoding[ \t]+utf8)?[ \t]*$"
 }
@@ -170,7 +195,9 @@ matches '(^|[;&|(])[[:space:]]*(&[[:space:]]*)?"?\$\{?(env:)?bb_thread_storage' 
 matches 'bb_thread_storage[^;&]*\|[[:space:]]*(sh|bash|zsh|dash|ksh|pwsh|powershell|iex|invoke-expression)([^a-z]|$)' && mutating=1
 
 if [ "$mutating" -eq 1 ]; then
-  hint='To hand over an assignment, write it with cat > "$BB_THREAD_STORAGE/<name>.md" <<'"'"'EOF'"'"', the text, then EOF on its own line, then run bb plugin run role-picker spawn <role> --assignment-file "$BB_THREAD_STORAGE/<name>.md".'
-  deny "The orchestrator does not run commands that change the repository or environment. Delegate it to a worker. Your own shell use is limited to Archgate preflight and checks, read-only inspection (git status/diff/log/show), and verification in check mode. $hint"
+  edit_hint=''
+  if [ "$in_bb" -eq 1 ]; then edit_hint=' For a small change (one file or a few lines) use the edit tool, then have it reviewed.'; fi
+  hint='To hand over an assignment, write it with cat > "$BB_THREAD_STORAGE/<name>.md" <<'"'"'EOF'"'"', the text, then EOF on its own line, then run bb plugin run role-picker spawn <role> --assignment-file "$BB_THREAD_STORAGE/<name>.md". To message a thread: `bb thread tell <id> --message-file - <<'"'"'EOF'"'"'`, the text, then EOF on its own line, or `--message-file "$BB_THREAD_STORAGE/<name>.md"`.'
+  deny "The orchestrator does not run shell commands that change the repository or environment: git and gh writes, deleting, moving or redirecting into files, package installs, --fix/--write. Delegate those to a worker.$edit_hint Your own shell use is limited to Archgate preflight and checks, read-only inspection (git status/diff/log/show), verification in check mode, and bb thread and role-picker commands. $hint"
 fi
 exit 0

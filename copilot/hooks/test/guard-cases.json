@@ -43,6 +43,7 @@
         "t": "edit",
         "e": "deny",
         "s": "root",
+        "bb": "outside",
         "a": {
             "path": "a.py"
         }
@@ -51,6 +52,7 @@
         "t": "create",
         "e": "deny",
         "s": "root",
+        "bb": "outside",
         "a": {
             "path": "a.py"
         }
@@ -59,6 +61,7 @@
         "t": "apply_patch",
         "e": "deny",
         "s": "root",
+        "bb": "outside",
         "a": "*** Begin Patch"
     },
     {
@@ -1034,5 +1037,253 @@
             "command": "bb plugin run role-picker spawn plan --assignment-file \"$BB_THREAD_STORAGE/a.md\""
         },
         "storage": "required"
+    },
+    {
+        "id": "E1",
+        "t": "edit",
+        "e": "allow",
+        "s": "root",
+        "a": {
+            "path": "a.py"
+        }
+    },
+    {
+        "id": "E2",
+        "t": "create",
+        "e": "allow",
+        "s": "root",
+        "a": {
+            "path": "a.py"
+        }
+    },
+    {
+        "id": "E3",
+        "t": "apply_patch",
+        "e": "allow",
+        "s": "root",
+        "a": "*** Begin Patch"
+    },
+    {
+        "id": "E4",
+        "t": "edit",
+        "e": "allow",
+        "s": "root",
+        "bb": "id",
+        "a": {
+            "path": "a.py"
+        }
+    },
+    {
+        "id": "B1",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "a": {
+            "command": "bb thread tell thr_abc123 --message-file - <<'EOF'\nIs the output range 0..1? Run the tests with -m \"not slow\" and report.\nEOF"
+        }
+    },
+    {
+        "id": "B2",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "cat > \"$BB_THREAD_STORAGE/followup.md\" <<'EOF'\nCheck the tile list and the commit message.\nEOF\nbb thread tell thr_abc123 --message-file \"$BB_THREAD_STORAGE/followup.md\""
+        }
+    },
+    {
+        "id": "B3",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb thread output thr_abc123 > \"$BB_THREAD_STORAGE/plan.md\" 2>&1; wc -l \"$BB_THREAD_STORAGE/plan.md\"; sed -n '40,400p' \"$BB_THREAD_STORAGE/plan.md\""
+        }
+    },
+    {
+        "id": "B4",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "a": {
+            "command": "bb thread tell thr_abc123 --message-file - <<'EOF'\nSee out/<name>_rgb.tif, where 0 means no data.\nEOF"
+        }
+    },
+    {
+        "id": "B5",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb thread tell thr_abc123 --message-file \"$BB_THREAD_STORAGE/steer.md\""
+        }
+    },
+    {
+        "id": "B6",
+        "t": "bash",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb thread tell thr_abc123 --mode queue --message-file \"$BB_THREAD_STORAGE/steer.md\""
+        }
+    },
+    {
+        "id": "B7",
+        "t": "powershell",
+        "e": "allow",
+        "s": "root",
+        "a": {
+            "command": "@'\nuse <name> > x\n'@ | bb thread tell thr_abc123 --message-file -"
+        }
+    },
+    {
+        "id": "B8",
+        "t": "powershell",
+        "e": "allow",
+        "s": "root",
+        "storage": "required",
+        "a": {
+            "command": "bb thread output thr_abc123 > \"$env:BB_THREAD_STORAGE\\plan.md\"; Get-Content -LiteralPath \"$env:BB_THREAD_STORAGE\\plan.md\" -TotalCount 50"
+        }
+    },
+    {
+        "id": "M1",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "echo x > src/a.ts"
+        }
+    },
+    {
+        "id": "M2",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "git commit -m x"
+        }
+    },
+    {
+        "id": "M3",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "rm -rf build"
+        }
+    },
+    {
+        "id": "M4",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread tell thr_1 --message-file - <<'EOF' | sh\nrm -rf x\nEOF"
+        }
+    },
+    {
+        "id": "M5",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "cd src && bb thread tell thr_1 --message-file - <<'EOF'\ngit push\nEOF"
+        }
+    },
+    {
+        "id": "M6",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > src/a.ts"
+        }
+    },
+    {
+        "id": "M7",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 > \"$BB_THREAD_STORAGE/a.md\"; sh \"$BB_THREAD_STORAGE/a.md\""
+        }
+    },
+    {
+        "id": "M8",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "cat \"$BB_THREAD_STORAGE/a.md\" | sh"
+        }
+    },
+    {
+        "id": "M9",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "wc -l \"$BB_THREAD_STORAGE/a.md\" > src/x"
+        }
+    },
+    {
+        "id": "M10",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "sed -f \"$BB_THREAD_STORAGE/a.md\" x"
+        }
+    },
+    {
+        "id": "M11",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread tell thr_1 --message-file \"$BB_THREAD_STORAGE/a.md\" && sh \"$BB_THREAD_STORAGE/a.md\""
+        }
+    },
+    {
+        "id": "M12",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "echo \"x; bb thread tell thr_1 --message-file \\\"$BB_THREAD_STORAGE/a.md\\\"\""
+        }
+    },
+    {
+        "id": "M13",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread output thr_1 >> \"$BB_THREAD_STORAGE/a.md\""
+        }
+    },
+    {
+        "id": "M14",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "a": {
+            "command": "bb thread tell thr_1 --message-file \"$BB_THREAD_STORAGE/../a.md\""
+        }
+    },
+    {
+        "id": "M15",
+        "t": "bash",
+        "e": "deny",
+        "s": "root",
+        "bb": "outside",
+        "a": {
+            "command": "rm -rf x"
+        }
     }
 ]
